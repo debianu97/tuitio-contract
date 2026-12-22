@@ -6,3 +6,4 @@
 * [Sponsor guide](sponsor-guide.md)
 * [Institution guide](institution-guide.md)
 * [Developer guide](developer-guide.md)
+* [Integration guide](integration-guide.md)

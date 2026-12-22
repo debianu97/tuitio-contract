@@ -15,7 +15,7 @@ Contracts (Rust 1.96+, `wasm32v1-none`, Stellar CLI 27+):
 ```bash
 git clone https://github.com/tetedu/tuitio-contract
 cd tuitio-contract
-cargo test               # 52 tests
+cargo test               # unit + property tests, both contracts
 stellar contract build
 ```
 
@@ -107,6 +107,9 @@ stellar contract invoke --id CDPGTHO2O7LTURTJF7L7ZZZTZCXPNABAPGVRDMBYIJ737R6O3DO
 From TypeScript, the frontend uses the stellar-sdk contract `Client` with
 Freighter signing — see
 [lib/contracts.ts](https://github.com/tetedu/tuitio-frontend/blob/main/lib/contracts.ts).
+The [integration guide](integration-guide.md) has complete JavaScript and Go
+walkthroughs: create and fund, attest, sweep, plus simulation and error
+handling.
 
 ## Deploying the contracts
 
@@ -119,7 +122,8 @@ then the escrow, then initializes both, printing the contract IDs.
 
 ## Tests
 
-- Contract: `cargo test` — 52 unit tests.
+- Contract: `cargo test` — unit tests for both contracts plus property tests
+  over the escrow state machine.
 - Backend: `go test ./...` — unit + embedded-Postgres integration; plus
   `TestLiveIngestion` (env-guarded) which runs the entire pipeline against
   testnet.
