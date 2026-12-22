@@ -40,4 +40,12 @@ pub enum EscrowError {
     InvalidDisputeWindow = 17,
     /// More grants were passed to `sweep` than one transaction can settle.
     BatchTooLarge = 18,
+    /// A release schedule was empty, longer than `MAX_SCHEDULE`, not strictly
+    /// ascending, or started in the past.
+    InvalidSchedule = 19,
+    /// The term belongs to a release schedule and its unlock time has not
+    /// arrived yet.
+    TermLocked = 20,
+    /// The grant releases on a schedule, so attestation does not apply to it.
+    ScheduledGrant = 21,
 }

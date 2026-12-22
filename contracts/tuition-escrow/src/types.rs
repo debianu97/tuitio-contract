@@ -77,7 +77,9 @@ pub struct Term {
     pub status: TermStatus,
     /// Ledger timestamp of the institution's attestation, 0 if never attested.
     pub attested_at: u64,
-    /// Earliest timestamp at which `release_term` may run, 0 if not attested.
+    /// Earliest timestamp at which `release_term` may run. For an attested
+    /// term this is the end of the dispute window. For a scheduled term it is
+    /// the term's unlock time. 0 for an unattested term of an attested grant.
     pub release_after: u64,
 }
 
@@ -91,4 +93,8 @@ pub enum DataKey {
     Grant(u64),
     /// Term record by (grant id, term index).
     Term(u64, u32),
+    /// Unlock timestamps of a scheduled grant, one per term. Absent for a
+    /// grant that releases by attestation. Kept outside `Grant` so the
+    /// `Grant` type that clients decode stays unchanged.
+    Schedule(u64),
 }
