@@ -5,12 +5,18 @@ use soroban_sdk::{contracttype, Address, String};
 /// `Pending` institutions cannot receive tuition disbursements. Only the
 /// registry admin can move an institution to `Verified`, and only a
 /// `Verified` institution passes `is_verified`.
+///
+/// `Deactivated` is the institution's own choice, not the admin's. For payment
+/// purposes it acts like `Suspended`, but only the institution can enter it,
+/// the admin cannot lift it, and the address can only come back by
+/// registering again after its cooldown has run out.
 #[contracttype]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum InstitutionStatus {
     Pending = 0,
     Verified = 1,
     Suspended = 2,
+    Deactivated = 3,
 }
 
 /// A school, university, or training provider eligible to receive tuition.
@@ -44,6 +50,13 @@ pub enum DataKey {
     /// Institution address by registration position, so the registry can be
     /// walked without loading every record.
     InstitutionAt(u32),
+    /// Seconds a deactivated institution must wait before registering again.
+    /// Absent until the admin sets it; [`DEFAULT_COOLDOWN`] applies until then.
+    Cooldown,
+    /// Earliest ledger timestamp at which a deactivated institution may
+    /// register again. Fixed when it deactivates, so a later change to
+    /// `Cooldown` never shortens or extends a cooldown that is already running.
+    ReregisterAfter(Address),
 }
 
 /// Maximum accepted length for the `name` field, in bytes.
@@ -53,3 +66,8 @@ pub const COUNTRY_LEN: u32 = 2;
 /// Largest page `list` will return, to keep a call inside the ledger's
 /// read budget regardless of what the caller asks for.
 pub const MAX_PAGE: u32 = 100;
+/// Cooldown applied when the admin has not configured one: 30 days.
+pub const DEFAULT_COOLDOWN: u64 = 30 * 24 * 60 * 60;
+/// Longest cooldown the admin may configure: 365 days. The cap stops a
+/// mistyped value from locking an institution out of the registry for good.
+pub const MAX_COOLDOWN: u64 = 365 * 24 * 60 * 60;

@@ -3,7 +3,7 @@
 use super::*;
 use soroban_sdk::{
     testutils::Address as _, testutils::Events as _, testutils::MockAuth,
-    testutils::MockAuthInvoke, Env, String, Vec,
+    testutils::MockAuthInvoke, Env, IntoVal, String, Vec,
 };
 
 fn setup() -> (Env, InstitutionRegistryClient<'static>, Address) {
@@ -438,4 +438,302 @@ fn initialize_emits_a_genesis_event() {
         1,
         "initialize should publish exactly one genesis event"
     );
+}
+
+// ----- voluntary deactivation and the re-registration cooldown --------------
+
+fn advance(env: &Env, seconds: u64) {
+    use soroban_sdk::testutils::Ledger as _;
+    let now = env.ledger().timestamp();
+    env.ledger().with_mut(|l| l.timestamp = now + seconds);
+}
+
+#[test]
+fn deactivating_blocks_payment_and_starts_the_default_cooldown() {
+    let (env, client, _admin) = setup();
+    let (school, _payout) = register_school(&env, &client);
+    client.verify(&school);
+    let now = env.ledger().timestamp();
+
+    let reopens = client.deactivate(&school);
+
+    assert_eq!(reopens, now + DEFAULT_COOLDOWN);
+    assert_eq!(client.reregister_after(&school), Some(reopens));
+    let record = client.get_institution(&school);
+    assert_eq!(record.status, InstitutionStatus::Deactivated);
+    // Same effect on the escrow as suspension: not payable, not grantable.
+    assert!(!client.is_verified(&school));
+    let err = client.try_payout_of(&school).err().unwrap().unwrap();
+    assert_eq!(err, RegistryError::InvalidStatus);
+}
+
+#[test]
+fn deactivation_is_authorised_by_the_institution_itself() {
+    let (env, client, _admin) = setup();
+    let (school, _payout) = register_school(&env, &client);
+    client.verify(&school);
+
+    client.deactivate(&school);
+
+    let auths = env.auths();
+    assert_eq!(auths.len(), 1);
+    assert_eq!(auths[0].0, school);
+}
+
+#[test]
+fn deactivation_without_the_institutions_signature_is_rejected() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let id = env.register(InstitutionRegistry, ());
+    let client = InstitutionRegistryClient::new(&env, &id);
+    env.mock_all_auths();
+    client.initialize(&admin);
+    let (school, _payout) = register_school(&env, &client);
+    client.verify(&school);
+
+    // Only the registry admin signs. The admin can suspend, but it must not
+    // be able to deactivate on the institution's behalf.
+    env.mock_auths(&[MockAuth {
+        address: &admin,
+        invoke: &MockAuthInvoke {
+            contract: &id,
+            fn_name: "deactivate",
+            args: (school.clone(),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    assert!(client.try_deactivate(&school).is_err());
+    assert_eq!(
+        client.get_institution(&school).status,
+        InstitutionStatus::Verified
+    );
+}
+
+#[test]
+fn a_pending_application_can_be_withdrawn() {
+    let (env, client, _admin) = setup();
+    let (school, _payout) = register_school(&env, &client);
+
+    client.deactivate(&school);
+
+    assert_eq!(
+        client.get_institution(&school).status,
+        InstitutionStatus::Deactivated
+    );
+}
+
+#[test]
+fn a_suspended_institution_cannot_deactivate() {
+    let (env, client, _admin) = setup();
+    let (school, _payout) = register_school(&env, &client);
+    client.verify(&school);
+    client.suspend(&school);
+
+    // Otherwise a suspension could be shed by deactivating and re-registering.
+    let err = client.try_deactivate(&school).err().unwrap().unwrap();
+    assert_eq!(err, RegistryError::InvalidStatus);
+}
+
+#[test]
+fn deactivating_twice_cannot_restart_the_cooldown() {
+    let (env, client, _admin) = setup();
+    let (school, _payout) = register_school(&env, &client);
+    let first = client.deactivate(&school);
+    advance(&env, 60);
+
+    let err = client.try_deactivate(&school).err().unwrap().unwrap();
+    assert_eq!(err, RegistryError::InvalidStatus);
+    assert_eq!(client.reregister_after(&school), Some(first));
+}
+
+#[test]
+fn deactivating_an_unknown_address_is_rejected() {
+    let (env, client, _admin) = setup();
+    let ghost = Address::generate(&env);
+    let err = client.try_deactivate(&ghost).err().unwrap().unwrap();
+    assert_eq!(err, RegistryError::InstitutionNotFound);
+}
+
+#[test]
+fn re_registration_is_refused_during_the_cooldown() {
+    let (env, client, _admin) = setup();
+    let (school, payout) = register_school(&env, &client);
+    client.verify(&school);
+    client.deactivate(&school);
+
+    // One second short of the end of the cooldown.
+    advance(&env, DEFAULT_COOLDOWN - 1);
+    let err = client
+        .try_register(
+            &school,
+            &payout,
+            &String::from_str(&env, "Kigali Technical College"),
+            &String::from_str(&env, "RW"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::CooldownActive);
+}
+
+#[test]
+fn re_registration_after_the_cooldown_starts_over_as_pending() {
+    let (env, client, _admin) = setup();
+    let (school, _payout) = register_school(&env, &client);
+    client.verify(&school);
+    client.deactivate(&school);
+    advance(&env, DEFAULT_COOLDOWN);
+
+    let new_payout = Address::generate(&env);
+    client.register(
+        &school,
+        &new_payout,
+        &String::from_str(&env, "Kigali Polytechnic"),
+        &String::from_str(&env, "RW"),
+    );
+
+    let record = client.get_institution(&school);
+    assert_eq!(record.status, InstitutionStatus::Pending);
+    assert_eq!(record.payout, new_payout);
+    assert_eq!(record.registered_at, env.ledger().timestamp());
+    assert_eq!(client.reregister_after(&school), None);
+    // The address must earn verification again before it can be paid.
+    assert!(!client.is_verified(&school));
+    client.verify(&school);
+    assert_eq!(client.payout_of(&school), new_payout);
+}
+
+#[test]
+fn a_returning_institution_is_not_indexed_twice() {
+    let (env, client, _admin) = setup();
+    let first = register_named(&env, &client, "First", "KE");
+    let second = register_named(&env, &client, "Second", "NG");
+    client.deactivate(&first);
+    advance(&env, DEFAULT_COOLDOWN);
+
+    client.register(
+        &first,
+        &Address::generate(&env),
+        &String::from_str(&env, "First, again"),
+        &String::from_str(&env, "KE"),
+    );
+
+    assert_eq!(client.count(), 2);
+    let page = client.list(&0, &10);
+    assert_eq!(page.len(), 2);
+    assert_eq!(page.get(0).unwrap(), first);
+    assert_eq!(page.get(1).unwrap(), second);
+}
+
+#[test]
+fn the_admin_cannot_verify_a_deactivated_institution() {
+    let (env, client, _admin) = setup();
+    let (school, _payout) = register_school(&env, &client);
+    client.verify(&school);
+    client.deactivate(&school);
+
+    // Reinstating it directly would bypass the cooldown.
+    let err = client.try_verify(&school).err().unwrap().unwrap();
+    assert_eq!(err, RegistryError::InvalidStatus);
+    let err = client.try_suspend(&school).err().unwrap().unwrap();
+    assert_eq!(err, RegistryError::InvalidStatus);
+}
+
+#[test]
+fn an_active_institution_still_cannot_register_twice() {
+    let (env, client, _admin) = setup();
+    let (school, payout) = register_school(&env, &client);
+    client.verify(&school);
+    advance(&env, DEFAULT_COOLDOWN * 2);
+
+    let err = client
+        .try_register(
+            &school,
+            &payout,
+            &String::from_str(&env, "Duplicate"),
+            &String::from_str(&env, "RW"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::InstitutionExists);
+}
+
+#[test]
+fn the_admin_can_configure_the_cooldown() {
+    let (env, client, _admin) = setup();
+    assert_eq!(client.cooldown(), DEFAULT_COOLDOWN);
+    let week = 7 * 24 * 60 * 60;
+
+    client.set_cooldown(&week);
+
+    assert_eq!(client.cooldown(), week);
+    let (school, _payout) = register_school(&env, &client);
+    let now = env.ledger().timestamp();
+    assert_eq!(client.deactivate(&school), now + week);
+}
+
+#[test]
+fn changing_the_cooldown_does_not_move_a_running_one() {
+    let (env, client, _admin) = setup();
+    let (school, payout) = register_school(&env, &client);
+    let reopens = client.deactivate(&school);
+
+    client.set_cooldown(&60);
+    advance(&env, 60);
+
+    assert_eq!(client.reregister_after(&school), Some(reopens));
+    let err = client
+        .try_register(
+            &school,
+            &payout,
+            &String::from_str(&env, "Kigali Technical College"),
+            &String::from_str(&env, "RW"),
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::CooldownActive);
+}
+
+#[test]
+fn set_cooldown_rejects_zero_and_oversized_values() {
+    let (_env, client, _admin) = setup();
+    let err = client.try_set_cooldown(&0).err().unwrap().unwrap();
+    assert_eq!(err, RegistryError::InvalidCooldown);
+    let err = client
+        .try_set_cooldown(&(MAX_COOLDOWN + 1))
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, RegistryError::InvalidCooldown);
+    // The upper bound itself is accepted.
+    client.set_cooldown(&MAX_COOLDOWN);
+    assert_eq!(client.cooldown(), MAX_COOLDOWN);
+}
+
+#[test]
+fn set_cooldown_requires_the_registry_admin() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let id = env.register(InstitutionRegistry, ());
+    let client = InstitutionRegistryClient::new(&env, &id);
+    client.initialize(&admin);
+
+    // Nobody has authorised anything.
+    assert!(client.try_set_cooldown(&60).is_err());
+    assert_eq!(client.cooldown(), DEFAULT_COOLDOWN);
+}
+
+#[test]
+fn deactivation_and_cooldown_changes_emit_events() {
+    let (env, client, _admin) = setup();
+    let (school, _payout) = register_school(&env, &client);
+
+    client.deactivate(&school);
+    assert_eq!(env.events().all().events().len(), 1);
+
+    client.set_cooldown(&60);
+    assert_eq!(env.events().all().events().len(), 1);
 }
