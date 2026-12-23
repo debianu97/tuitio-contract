@@ -40,7 +40,7 @@ are the best map of intended behaviour.
 | **Institution** | Its registered address (`Institution.admin`) | Honest attestation; controlling its payout key | `register`, `update_payout`, `deactivate`, `attest_term` on its own grants |
 | **Sponsor** | `Grant.sponsor` | Nothing; it is the party being protected | `create_grant`, `create_scheduled_grant`, `dispute_term`, `cancel_grant` on its own grants |
 | **Beneficiary** | `Grant.beneficiary` | Nothing | Nothing. Recorded for attribution only, never authorised, never paid |
-| **Anyone / keeper** | Any account | Nothing | `release_term`, `sweep`, every read |
+| **Anyone / keeper** | Any account | Nothing | `release_term`, `sweep`, `prune`, every read |
 | **Deployer** | Whoever runs `deploy_testnet.sh` | Calling `initialize` with the right parameters before anyone else does | `initialize` (once per contract) |
 | **Token contract** | `Grant.token`, chosen by the sponsor | Moving balances correctly | Called by the escrow for every transfer |
 | **Registry contract** | `Config.registry`, fixed at escrow init | Answering `is_verified` / `payout_of` truthfully | Decides where every payout goes |
@@ -68,6 +68,7 @@ boundary** lists the external contracts it calls.
 | `dispute_term(grant_id, term_index)` | grant.sponsor | no | — | Inside window only; refused for scheduled grants |
 | `resolve_dispute(grant_id, term_index, release)` | escrow admin | **out**: to payout or back to sponsor | registry `payout_of` (release path); token `transfer` | Release path traps for a suspended institution; refund path cannot trap on the registry |
 | `cancel_grant(grant_id)` | grant.sponsor | **out**: escrow → sponsor | registry `try_payout_of` (scheduled grants only); token `transfer` | Refused while a claim is open |
+| `prune(grant_ids)` | — | no | — | Removes completed or cancelled grant records, ×≤20; skips active and unknown ids |
 | `get_grant`, `get_term`, `get_terms`, `get_schedule`, `locked_amount`, `get_config`, `next_grant_id` | — | no | — | Reads; extend TTL of entries they touch |
 | `settleable(grant_ids)` | — | no | registry `try_payout_of` | Same eligibility as `sweep` |
 

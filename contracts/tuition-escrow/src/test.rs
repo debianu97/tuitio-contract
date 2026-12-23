@@ -587,6 +587,49 @@ fn cancelling_a_completed_grant_is_refused() {
     assert_eq!(err, EscrowError::GrantNotActive);
 }
 
+// ----- pruning --------------------------------------------------------------
+
+#[test]
+fn prune_removes_only_completed_or_cancelled_grants() {
+    let f = setup();
+    let completed = f.create();
+    let cancelled = f.create();
+    let active = f.create();
+
+    for term in 0..TERMS {
+        f.attest_and_wait(completed, term);
+        f.escrow.release_term(&completed, &term);
+    }
+    f.escrow.cancel_grant(&cancelled);
+
+    let pruned = f
+        .escrow
+        .prune(&vec![&f.env, completed, cancelled, active, 99]);
+
+    assert_eq!(pruned, 2);
+    assert_eq!(
+        f.escrow.try_get_grant(&completed).err().unwrap().unwrap(),
+        EscrowError::GrantNotFound
+    );
+    assert_eq!(
+        f.escrow.try_get_grant(&cancelled).err().unwrap().unwrap(),
+        EscrowError::GrantNotFound
+    );
+    assert_eq!(f.escrow.get_grant(&active).status, GrantStatus::Active);
+}
+
+#[test]
+fn prune_rejects_an_oversized_batch() {
+    let f = setup();
+    let mut ids = soroban_sdk::Vec::new(&f.env);
+    for id in 0..=MAX_PRUNE as u64 {
+        ids.push_back(id);
+    }
+
+    let err = f.escrow.try_prune(&ids).err().unwrap().unwrap();
+    assert_eq!(err, EscrowError::BatchTooLarge);
+}
+
 // ----- configuration and lookups --------------------------------------------
 
 #[test]
@@ -1040,6 +1083,21 @@ fn get_schedule_reports_unknown_grant() {
     let f = setup();
     let err = f.escrow.try_get_schedule(&99).err().unwrap().unwrap();
     assert_eq!(err, EscrowError::GrantNotFound);
+}
+
+#[test]
+fn a_pruned_scheduled_grant_is_no_longer_readable() {
+    let f = setup();
+    let grant_id = f.create_scheduled(&f.monthly(2));
+    assert_eq!(f.escrow.prune(&vec![&f.env, grant_id]), 0);
+
+    f.escrow.cancel_grant(&grant_id);
+    assert_eq!(f.escrow.prune(&vec![&f.env, grant_id]), 1);
+
+    // The leftover schedule entry must not make the grant look alive.
+    let err = f.escrow.try_get_schedule(&grant_id).err().unwrap().unwrap();
+    assert_eq!(err, EscrowError::GrantNotFound);
+    assert!(f.escrow.settleable(&vec![&f.env, grant_id]).is_empty());
 }
 
 #[test]

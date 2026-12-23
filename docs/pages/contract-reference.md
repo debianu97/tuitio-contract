@@ -166,6 +166,15 @@ institution can no longer be paid (suspended or deactivated). In that case the
 sponsor may cancel and recover everything. **Auth:** the grant's sponsor. Emits
 `grant_cancelled`.
 
+### `prune(grant_ids: Vec<u64>) -> Result<u32, Error>`
+Permissionlessly removes the persistent grant records for completed or
+cancelled grants, returning the number removed. Active grants and unknown ids
+are skipped. Accepts at most 20 ids per call; larger batches return
+`BatchTooLarge`. Per-term records and release schedules expire through their
+existing storage TTL.
+Pruned grant and term views are no longer available, so indexers should retain
+the emitted event history. Emits `grant_pruned` once per removed grant.
+
 ### Reads
 - `get_grant(grant_id) -> Result<Grant, Error>`
 - `get_term(grant_id, term_index) -> Result<Term, Error>`. Unattested terms
@@ -186,8 +195,8 @@ Every state change emits a typed event (`registry_initialized`,
 `escrow_initialized`, `institution_registered`, `grant_created`,
 `grant_scheduled`, `term_attested`, `term_released`, `term_disputed`,
 `dispute_resolved`, `term_refunded`, `grant_cancelled`, `grant_completed`,
-`institution_verified`, `institution_suspended`, `institution_deactivated`,
-`cooldown_updated`, `payout_updated`, `admin_proposed`,
+`grant_pruned`, `institution_verified`, `institution_suspended`,
+`institution_deactivated`, `cooldown_updated`, `payout_updated`, `admin_proposed`,
 `admin_proposal_cancelled`, `admin_changed`). The indexer decodes these to
 build the read model; field names in events are a public interface for
 downstream consumers.

@@ -115,8 +115,12 @@ under C1. Scheduled grants unwind through cancellation.
 ### L7. Batch limits
 `sweep` and `settleable` take at most 20 ids, and settle at most one term per
 grant per call. A scheduled grant several unlocks behind needs several sweeps.
+`prune` also takes at most 20 ids.
 
 ### L8. Events are the only history
+`prune` is permissionless, so anyone can remove a finished grant's record. Its
+views then return `GrantNotFound`.
+
 Re-registration overwrites the institution record (`registered_at`, name,
 payout). Prior state is recoverable only from events, so the event schema is a
 compatibility surface. `resolve_dispute(release = true)` emits

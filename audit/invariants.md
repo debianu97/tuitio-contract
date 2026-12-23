@@ -124,11 +124,17 @@ and recover it.
 (Attestation-based grants have a narrower guarantee; see
 [known-limitations.md, C1](known-limitations.md#c1-an-attested-term-past-its-window-can-be-frozen).)
 
+**E17. Pruning never touches an active grant.** `prune` removes only the records
+of completed or cancelled grants, which hold no escrowed funds. Grant ids are
+never reused, so leftover term and schedule records cannot attach to a new grant.
+*Tests:* `prune_removes_only_completed_or_cancelled_grants`,
+`a_pruned_scheduled_grant_is_no_longer_readable`.
+
 ## Authorisation
 
 **A1. Each state-changing call requires exactly the party listed in
-[scope.md](scope.md#entrypoints).** `release_term`, `sweep` and the reads are
-deliberately permissionless.
+[scope.md](scope.md#entrypoints).** `release_term`, `sweep`, `prune` and the
+reads are deliberately permissionless.
 *Tests:* `attest_requires_the_institution_signature`,
 `cancel_requires_the_sponsor_signature`,
 `resolve_dispute_requires_the_admin_signature`,

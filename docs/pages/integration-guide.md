@@ -803,7 +803,7 @@ integrations should avoid this and let each party submit its own calls.
 | 15 | Overflow | `term_amount × terms` overflows | Validate the input |
 | 16 | SettlementInFlight | Cancel while a claim is open or a scheduled term has unlocked | Resolve or release first |
 | 17 | InvalidDisputeWindow | Zero window at `initialize` | Deployment bug |
-| 18 | BatchTooLarge | More than 20 ids to `sweep`/`settleable` | Split the batch |
+| 18 | BatchTooLarge | More than 20 ids to `sweep`/`settleable`/`prune` | Split the batch |
 | 19 | InvalidSchedule | Schedule empty, too long, unordered, or in the past | Validate the schedule |
 | 20 | TermLocked | Scheduled term before its unlock time | Retry after `release_after` |
 | 21 | ScheduledGrant | Attest or dispute on a scheduled grant | Don't offer those actions |
