@@ -33,3 +33,5 @@ in case the issue is already listed there.
 
 Once a fix ships we will credit the reporter unless they prefer to remain
 anonymous.
+
+The privileged actions and trust assumptions are listed in the [threat model](docs/pages/threat-model.md).

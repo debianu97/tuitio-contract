@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address};
+use soroban_sdk::{contracttype, Address, String};
 
 /// Lifecycle of a whole grant.
 #[contracttype]
@@ -68,6 +68,12 @@ pub struct Grant {
     pub next_term: u32,
     pub status: GrantStatus,
     pub created_at: u64,
+    /// Cumulative amount paid to the institution across settled terms.
+    pub total_released: i128,
+    /// Cumulative amount returned to the sponsor, including cancellation refunds.
+    pub total_refunded: i128,
+    /// Cumulative amount of terms that entered dispute.
+    pub total_disputed: i128,
 }
 
 /// Per-term settlement state.
@@ -81,6 +87,9 @@ pub struct Term {
     /// term this is the end of the dispute window. For a scheduled term it is
     /// the term's unlock time. 0 for an unattested term of an attested grant.
     pub release_after: u64,
+    /// Optional document proof submitted with the attestation, such as an
+    /// IPFS CID or a SHA-256 hex digest.
+    pub evidence_hash: Option<String>,
 }
 
 #[contracttype]
@@ -93,8 +102,9 @@ pub enum DataKey {
     Grant(u64),
     /// Term record by (grant id, term index).
     Term(u64, u32),
-    /// Unlock timestamps of a scheduled grant, one per term. Absent for a
-    /// grant that releases by attestation. Kept outside `Grant` so the
-    /// `Grant` type that clients decode stays unchanged.
-    Schedule(u64),
+    /// Grant ids created for a beneficiary, in creation order.
+    BeneficiaryGrants(Address),
 }
+
+/// Maximum accepted length for an evidence hash, in bytes.
+pub const MAX_EVIDENCE_HASH_LEN: u32 = 256;

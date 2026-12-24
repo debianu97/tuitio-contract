@@ -1,5 +1,9 @@
 # Smart contract reference
 
+> This page is a hand-written overview. The generated reference, built from the
+> contract spec embedded in each WASM artifact, is in
+> [Generated API reference](api-reference.md).
+
 Both contracts are deployed on Stellar testnet. Errors are `contracterror`
 enums; values below are the on-chain codes.
 
@@ -20,10 +24,9 @@ Sets the registry admin. Callable once. **Auth:** none (deployment-time).
 
 ### `register(caller: Address, payout: Address, name: String, country: String) -> Result<(), Error>`
 Self-register as an institution, starting `Pending`. `name` is 1–128 bytes;
-`country` is exactly 2 bytes (ISO alpha-2). A `Deactivated` address may
-register again once its cooldown has elapsed (`CooldownActive` before then).
-Its record is replaced by a fresh `Pending` one, keeps its `list` position, and
-does not change `count`. **Auth:** `caller`. Emits `institution_registered`.
+`country` is exactly 2 bytes (ISO alpha-2). Contact metadata starts empty and
+can be set with `update_contact`. **Auth:** `caller`. Emits
+`institution_registered`.
 
 ### `verify(institution: Address) -> Result<(), Error>`
 Promote a `Pending` or `Suspended` institution to `Verified`. A `Deactivated`
@@ -52,7 +55,16 @@ Set the cooldown applied to *future* deactivations. Must be between 1 and
 
 ### `update_payout(institution: Address, new_payout: Address) -> Result<(), Error>`
 Rotate the address that receives tuition. **Auth:** the institution's own
-admin address. Emits `payout_updated`.
+admin address. Emits `payout_updated` (topic `institution`, data fields
+`old_payout` and `new_payout`) when the payout address changes; passing the
+current payout address is a no-op and emits no event.
+
+### `update_contact(institution: Address, contact_hash: Option<String>, contact_channel: Option<String>) -> Result<(), Error>`
+Set or clear optional dispute contact metadata. `contact_hash` carries an
+encrypted email hash and `contact_channel` a communication identifier; each is
+1–128 bytes when present, and `None` clears it. Stores values as supplied, so
+callers must hash or encrypt before submitting. **Auth:** the institution's own
+admin address. Emits `institution_contact_updated`.
 
 ### `propose_admin(new_admin: Address) -> Result<(), Error>`
 Invite `new_admin` to take over registry administration. The role does not
@@ -71,7 +83,8 @@ Withdraw an outstanding handover. Traps with `NoPendingAdmin` when there is
 none. **Auth:** current admin. Emits `admin_proposal_cancelled`.
 
 ### `get_institution(institution: Address) -> Result<Institution, Error>`
-Read. Returns `{admin, payout, name, country, status, registered_at}`.
+Read. Returns `{admin, payout, name, country, status, registered_at,
+contact_hash, contact_channel}`.
 
 ### `payout_of(institution: Address) -> Result<Address, Error>`
 Read, but only for `Verified` institutions — traps with `InvalidStatus`
@@ -103,7 +116,7 @@ TermNotFound=4, InstitutionNotVerified=5, InvalidAmount=6, InvalidTermCount=7,
 GrantNotActive=8, TermNotPending=9, TermNotAttested=10, TermNotDisputed=11,
 OutOfOrderTerm=12, DisputeWindowOpen=13, DisputeWindowClosed=14, Overflow=15,
 SettlementInFlight=16, InvalidDisputeWindow=17, BatchTooLarge=18,
-InvalidSchedule=19, TermLocked=20, ScheduledGrant=21`
+InvalidEvidenceHash=19`
 
 ### `initialize(admin: Address, registry: Address, dispute_window: u64) -> Result<(), Error>`
 Configure the escrow. `admin` resolves disputes (separate role from the
@@ -112,23 +125,17 @@ non-zero. **Auth:** none (deployment-time).
 
 ### `create_grant(sponsor, beneficiary, institution, token_id, term_amount: i128, terms_total: u32) -> Result<u64, Error>`
 Creates a grant and pulls `term_amount × terms_total` from the sponsor into
-the contract. Rejects unverified institutions, non-positive amounts, zero
+the contract. `beneficiary` is the student address, recorded for attribution
+and dashboards; it has no authority over grant state and can never receive
+escrowed funds. Rejects unverified institutions, non-positive amounts, zero
 terms, and overflow. **Auth:** `sponsor`. Emits `grant_created`. Returns the
 grant id.
 
-### `create_scheduled_grant(sponsor, beneficiary, institution, token_id, term_amount: i128, unlock_times: Vec<u64>) -> Result<u64, Error>`
-Like `create_grant`, except the grant has one term per entry in `unlock_times`,
-and term `i` unlocks at ledger timestamp `unlock_times[i]` instead of by
-attestation. The schedule must be non-empty, at most 120 entries, strictly
-ascending, and not in the past (`InvalidSchedule`). It cannot be changed
-afterwards. Scheduled terms have no attestation and no dispute window, so
-`attest_term` and `dispute_term` return `ScheduledGrant`. **Auth:** `sponsor`.
-Emits `grant_created`, then `grant_scheduled`. Returns the grant id.
-
-### `attest_term(grant_id: u64, term_index: u32) -> Result<(), Error>`
+### `attest_term(grant_id: u64, term_index: u32, evidence_hash: Option<String>) -> Result<(), Error>`
 The institution attests a completed term. Only the grant's *next* term is
-accepted. Moves no funds; starts the dispute window. **Auth:** the grant's
-institution. Emits `term_attested`.
+accepted. Moves no funds; starts the dispute window. `evidence_hash` is an
+optional off-chain proof, such as an IPFS CID or SHA-256 digest, of 1–256
+bytes when present. **Auth:** the grant's institution. Emits `term_attested`.
 
 ### `release_term(grant_id: u64, term_index: u32) -> Result<(), Error>`
 Pays an attested term to the institution's registered payout address, once
@@ -160,11 +167,8 @@ path) and `dispute_resolved`.
 
 ### `cancel_grant(grant_id: u64) -> Result<(), Error>`
 Refunds every unsettled term (`term_amount × (terms_total − next_term)`) and
-closes the grant. Refused while a term is attested or disputed. For a scheduled
-grant, it is also refused once the current term has unlocked, unless the
-institution can no longer be paid (suspended or deactivated). In that case the
-sponsor may cancel and recover everything. **Auth:** the grant's sponsor. Emits
-`grant_cancelled`.
+closes the grant. Refused while a term is attested or disputed. **Auth:** the
+grant's sponsor. Emits `grant_cancelled` and `grant_lifecycle_complete`.
 
 ### `prune(grant_ids: Vec<u64>) -> Result<u32, Error>`
 Permissionlessly removes the persistent grant records for completed or
@@ -173,20 +177,18 @@ are skipped. Accepts at most 20 ids per call; larger batches return
 `BatchTooLarge`. Per-term records and release schedules expire through their
 existing storage TTL.
 Pruned grant and term views are no longer available, so indexers should retain
-the emitted event history. Emits `grant_pruned` once per removed grant.
+the emitted event history. Pruning also removes the grant id from its
+beneficiary's grant index. Emits `grant_pruned` once per removed grant.
 
 ### Reads
-- `get_grant(grant_id) -> Result<Grant, Error>`
-- `get_term(grant_id, term_index) -> Result<Term, Error>`. Unattested terms
-  read as `Pending`.
-- `get_terms(grant_id) -> Result<Vec<Term>, Error>`. Every term, in order, in
-  one read. For a scheduled grant, each term's `release_after` is its unlock
-  time.
-- `get_schedule(grant_id) -> Result<Option<Vec<u64>>, Error>`. The unlock
-  times, or `None` for an attestation-based grant.
-- `settleable(grant_ids: Vec<u64>) -> Result<Vec<u64>, Error>`. The subset
-  `sweep` would settle right now, using the same eligibility rules (max 20).
-- `locked_amount(grant_id) -> Result<i128, Error>`. The amount still in escrow.
+- `get_grant(grant_id) -> Result<Grant, Error>` — includes cumulative
+  `total_released`, `total_refunded`, and `total_disputed` amounts
+- `get_term(grant_id, term_index) -> Result<Term, Error>` — unattested terms
+  read as `Pending`; attested terms expose the stored `evidence_hash`
+- `get_terms(grant_id) -> Result<Vec<Term>, Error>` — full ordered timeline
+- `beneficiary_grants(beneficiary) -> Vec<u64>` — grant ids for one student
+- `settleable(grant_ids) -> Result<Vec<u64>, Error>` — prefilter a sweep batch
+- `locked_amount(grant_id) -> Result<i128, Error>` — amount still in escrow
 - `get_config() -> Result<Config, Error>` · `next_grant_id() -> u64`
 
 ## Events
@@ -195,8 +197,10 @@ Every state change emits a typed event (`registry_initialized`,
 `escrow_initialized`, `institution_registered`, `grant_created`,
 `grant_scheduled`, `term_attested`, `term_released`, `term_disputed`,
 `dispute_resolved`, `term_refunded`, `grant_cancelled`, `grant_completed`,
-`grant_pruned`, `institution_verified`, `institution_suspended`,
-`institution_deactivated`, `cooldown_updated`, `payout_updated`, `admin_proposed`,
-`admin_proposal_cancelled`, `admin_changed`). The indexer decodes these to
-build the read model; field names in events are a public interface for
-downstream consumers.
+`grant_lifecycle_complete`, `grant_pruned`, `institution_verified`,
+`institution_suspended`, `payout_updated`, `institution_contact_updated`,
+`admin_proposed`, `admin_proposal_cancelled`, `admin_changed`).
+`grant_lifecycle_complete` is the single terminal summary event for both
+completion and cancellation, including `total_released`, `total_refunded`,
+and `total_disputed`. The indexer decodes these to build the read model; field
+names in events are a public interface for downstream consumers.
